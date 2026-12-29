@@ -386,8 +386,71 @@ def plan_download_anchor(plan, cls_s, style_s, original_text=""):
     )
 
 
+PRICE_SPAN_RE = re.compile(
+    r'(<span\b[^>]*class="[^"]*mwb-product-info-product-price[^"]*"[^>]*>)(.*?)(</span>)',
+    re.S | re.I,
+)
+PRICE_BLOCK_RE = re.compile(r'<(p|h[1-6]|li|td)\b([^>]*)>(.*?)</\1>', re.S | re.I)
+ZERO_STRIKE_BLOCK_RE = re.compile(
+    r'<(p|h[1-6])\b[^>]*>(?:(?!</\1>).)*?<s>\s*R\$ 0,00[^<]*</s>(?:(?!</\1>).)*?</\1>',
+    re.S | re.I,
+)
+OFF_BADGE = '<span class="mb-off-badge">100% OFF!</span>'
+FREE_OFFER_CSS = (
+    '<style id="mb-free-offer-style">'
+    '.mwb-product-info-product-price{display:inline!important}'
+    '.mb-off-badge{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;'
+    'background:#00b67a;color:#fff;font-size:12px;font-weight:700;line-height:1.5;'
+    'vertical-align:middle;white-space:nowrap;letter-spacing:.02em}'
+    '</style>'
+)
+
+
+def apply_free_offer(html):
+    # o bundle de pricing busca /wp-json/... (nao existe no mirror), esvazia os precos e o CSS
+    # deixa os spans com display:none; sem o bundle o HTML estatico em reais fica visivel
+    html = re.sub(r'<script\b[^>]*mwb-product-info-display[^>]*>\s*</script>', '', html, flags=re.I)
+
+    def repl_span(m):
+        open_tag, inner, close_tag = m.group(1), m.group(2), m.group(3)
+        vis = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', '', inner)).strip()
+        if vis in ('', '.', '-', '\u2014'):
+            inner = 'R$ 0,00'
+        else:
+            inner = inner.replace('US$ 0.00', 'R$ 0,00').replace('$0.00', 'R$ 0,00')
+            inner = re.sub(r'>\s*\.\s*<', '>R$ 0,00<', inner)
+        return open_tag + inner + close_tag
+
+    html = PRICE_SPAN_RE.sub(repl_span, html)
+    # todo preco zerado passa a ser exibido em reais
+    html = html.replace('US$ 0.00', 'R$ 0,00').replace('$0.00', 'R$ 0,00')
+    # preco "de lista" riscado (R$ 0,00) e redundante: sai o bloco inteiro
+    html = ZERO_STRIKE_BLOCK_RE.sub('', html)
+    # Kadence usa line-height:0.1 nesses blocos de preco/descricao; em bloco multi-linha o
+    # texto colapsa um em cima do outro
+    html = re.sub(r'line-height:\s*0\.1(?![0-9])', 'line-height:1.2', html)
+
+    def repl_block(m):
+        tag, attrs, inner = m.group(1), m.group(2), m.group(3)
+        if 'R$ 0,00' not in inner or 'mb-off-badge' in inner:
+            return m.group(0)
+        if re.search(r'<(?:s|del)\b', inner, re.I):
+            return m.group(0)
+        return '<%s%s>%s%s</%s>' % (tag, attrs, inner, OFF_BADGE, tag)
+
+    html = PRICE_BLOCK_RE.sub(repl_block, html)
+
+    if 'mb-free-offer-style' not in html:
+        if '</head>' in html:
+            html = html.replace('</head>', FREE_OFFER_CSS + '\n</head>', 1)
+        else:
+            html = FREE_OFFER_CSS + html
+    return html
+
+
 def transform_html(html):
     html = zero_prices(html)
+    html = apply_free_offer(html)
 
     # 1. botoes de compra (wp-block-button__link) que contenham checkout -> EXE do plano
     def repl_wp_btn(m):
