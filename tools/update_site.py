@@ -76,6 +76,12 @@ def curl_bin():
     return shutil.which("curl") or ("curl.exe" if shutil.which("curl.exe") else "curl")
 
 
+def write_text(path, text):
+    # sempre LF no disco (evita diff gigante entre Windows e o runner Linux)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
 def run_curl(url, dest=None, timeout=60):
     cmd = [curl_bin(), "-sL", "--max-time", str(timeout), "--compressed", "-A", UA, url]
     if dest:
@@ -583,8 +589,7 @@ def mirror_site(base: str) -> dict:
         try:
             css = open(dest, "r", encoding="utf-8", errors="replace").read()
             css2 = rewrite_assets(css, u, asset_map)
-            with open(dest, "w", encoding="utf-8") as f:
-                f.write(css2)
+            write_text(dest, css2)
         except Exception:
             pass
 
@@ -594,8 +599,7 @@ def mirror_site(base: str) -> dict:
         html = transform_html(html)
         html = rewrite_links(html, info["url"], page_map)
         fname = page_map[k]
-        with open(os.path.join(base, fname), "w", encoding="utf-8") as f:
-            f.write(html)
+        write_text(os.path.join(base, fname), html)
 
     # remove paginas antigas que nao existem mais
     keep_pages = set(page_map.values())
@@ -606,8 +610,7 @@ def mirror_site(base: str) -> dict:
             except Exception:
                 pass
 
-    with open(os.path.join(base, "robots.txt"), "w", encoding="utf-8") as f:
-        f.write("User-agent: *\nDisallow: /\n")
+    write_text(os.path.join(base, "robots.txt"), "User-agent: *\nDisallow: /\n")
 
     # limpa assets antigos
     if len(errors) < 40:
@@ -651,17 +654,26 @@ def sha256(path):
     return h.hexdigest()
 
 
+def _zip_write(z, name, data):
+    # data fixa + atributos fixos: EXE identico entre runs (sem commit inutil a cada 6h)
+    zi = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+    zi.compress_type = zipfile.ZIP_DEFLATED
+    zi.external_attr = 0o644 << 16
+    z.writestr(zi, data, compresslevel=6)
+
+
 def build_payload_zip(plan: str, tools_dir: str, installer_path: str) -> bytes:
     meta = PLANS[plan]
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        z.write(installer_path, "MBSetup.exe")
+        _zip_write(z, "MBSetup.exe", open(installer_path, "rb").read())
         for fn in ("patch_license.py", "apply_license_elevated.ps1", "keeper.ps1"):
             src = os.path.join(tools_dir, fn)
             if not os.path.exists(src):
                 raise RuntimeError("arquivo ausente em tools: " + fn)
-            z.write(src, fn)
-        z.writestr("plan.txt", plan.lower())
+            raw = open(src, "rb").read().replace(b"\r\n", b"\n")
+            _zip_write(z, fn, raw)
+        _zip_write(z, "plan.txt", plan.lower().encode("ascii"))
         readme = (
             "%s - instalador oficial + ativacao automatica\n"
             "================================================\n\n"
@@ -674,7 +686,7 @@ def build_payload_zip(plan: str, tools_dir: str, installer_path: str) -> bytes:
             "Inclui: %s\n"
             "O instalador oficial (MBSetup.exe) vai embutido e e atualizado sozinho pelo site.\n"
         ) % (meta["label"], plan, plan, meta["label"], meta["desc"])
-        z.writestr("LEIA-ME.txt", readme)
+        _zip_write(z, "LEIA-ME.txt", readme.encode("utf-8"))
     return buf.getvalue()
 
 
@@ -756,17 +768,29 @@ def main():
         inst = refresh_installer(base)
         print("installer:", inst)
         exes = build_exes(base, tools_dir, os.path.join(base, "downloads", "MBSetup.exe"))
+        vpath = os.path.join(base, "downloads", "version.json")
+        prev = {}
+        if os.path.exists(vpath):
+            try:
+                prev = json.load(open(vpath, "r", encoding="utf-8"))
+            except Exception:
+                prev = {}
+        prev_exes = prev.get("exes", {})
+        same = (
+            prev.get("installer", {}).get("sha256") == inst["sha256"]
+            and set(prev_exes.keys()) == set(exes.keys())
+            and all(prev_exes[k].get("sha256") == exes[k]["sha256"] for k in exes)
+        )
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         meta = {
-            "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "updated_at": prev.get("updated_at", now) if (same and prev.get("updated_at")) else now,
             "installer": inst,
             "exes": exes,
         }
-        with open(os.path.join(base, "downloads", "version.json"), "w", encoding="utf-8") as f:
-            json.dump(meta, f, indent=1)
+        write_text(vpath, json.dumps(meta, indent=1))
         print("downloads:", json.dumps(meta)[:700])
 
-    with open(os.path.join(base, ".gitignore"), "w", encoding="utf-8") as f:
-        f.write("index-raw.html\n_mirror_report.json\n__pycache__/\n*.tmp\n*.download\n")
+    write_text(os.path.join(base, ".gitignore"), "index-raw.html\n_mirror_report.json\n__pycache__/\n*.tmp\n*.download\n")
     print("DONE")
 
 
