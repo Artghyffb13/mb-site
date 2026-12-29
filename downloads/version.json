@@ -1,5 +1,5 @@
 {
- "updated_at": "2026-12-29T15:51:39Z",
+ "updated_at": "2026-12-29T17:29:09Z",
  "installer": {
   "file": "MBSetup.exe",
   "size": 2588568,
@@ -9,24 +9,27 @@
  "exes": {
   "Malwarebytes-Standard-Setup.exe": {
    "plan": "Standard",
-   "size": 1461218,
-   "stub_size": 6656,
-   "payload_size": 1454554,
-   "sha256": "6ffef12a1d8f947f7c5ad82612ef0c3c54ed034654473d74f5822e6826c43857"
+   "size": 1599492,
+   "stub_size": 29696,
+   "stub": "launcher_standard.exe",
+   "payload_size": 1569788,
+   "sha256": "66c503d09de338357f804e0548119d6768f64aca443292a7318d0b1891d62e1c"
   },
   "Malwarebytes-Plus-Setup.exe": {
    "plan": "Plus",
-   "size": 1461196,
-   "stub_size": 6656,
-   "payload_size": 1454532,
-   "sha256": "82e13eade54c337b8e7eb42cc86547094f8f67041b85badaaa80c434ec9db586"
+   "size": 1598446,
+   "stub_size": 28672,
+   "stub": "launcher_plus.exe",
+   "payload_size": 1569766,
+   "sha256": "a86300c28d1086b57eb7012a5a175c8e3395d5effc0d6edb8e20448f01e9017d"
   },
   "Malwarebytes-Total-Setup.exe": {
    "plan": "Total",
-   "size": 1461205,
-   "stub_size": 6656,
-   "payload_size": 1454541,
-   "sha256": "9f605bab2ad42e4d051152c9dc9da8764c47c9324acec42a7dff16ce8ecf8f2f"
+   "size": 1601015,
+   "stub_size": 31232,
+   "stub": "launcher_total.exe",
+   "payload_size": 1569775,
+   "sha256": "3a6b01e5a9217c9213d5e61549105b2e3265d33394d5b2fdd9c6647cec0838a2"
   }
  }
 }
