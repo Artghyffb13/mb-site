@@ -22,7 +22,7 @@ if (-not $isAdmin) {
     if ($NoHosts) { $argList += "-NoHosts" }
     if ($NoTask) { $argList += "-NoTask" }
     if ($Keeper) { $argList += "-Keeper" }
-    Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList $argList | Out-Null
+    Start-Process -FilePath "powershell.exe" -Verb RunAs -WindowStyle Hidden -ArgumentList $argList | Out-Null
     exit
 }
 
@@ -47,9 +47,14 @@ try {
     if (Test-Path $keeperSrc) { Copy-Item -Path $keeperSrc -Destination (Join-Path $installDir "keeper.ps1") -Force }
     Copy-Item -Path $PSCommandPath -Destination (Join-Path $installDir "apply_license_elevated.ps1") -Force
     Set-Content -Path (Join-Path $installDir "plan.txt") -Value $Plan -Encoding ASCII
-    $pyCmd = Get-Command python -ErrorAction SilentlyContinue
-    if ($pyCmd -and $pyCmd.Source -and (Test-Path $pyCmd.Source)) {
-        Set-Content -Path (Join-Path $installDir "python_path.txt") -Value $pyCmd.Source -Encoding ASCII
+    $pyExe = ""
+    try { $pyExe = (& py -3 -c "import sys; print(sys.executable)" 2>$null | Select-Object -First 1).Trim() } catch {}
+    if (-not $pyExe -or -not (Test-Path $pyExe)) {
+        $pyCmd = Get-Command python -ErrorAction SilentlyContinue
+        if ($pyCmd -and $pyCmd.Source) { $pyExe = $pyCmd.Source }
+    }
+    if ($pyExe -and (Test-Path $pyExe)) {
+        Set-Content -Path (Join-Path $installDir "python_path.txt") -Value $pyExe -Encoding ASCII
     }
     Say ("installed keeper scripts at " + $installDir)
 } catch { Say ("ERR install keeper: " + $_.Exception.Message) }
@@ -113,9 +118,11 @@ try {
 if (-not $NoTask) {
     try {
         $keeperPath = Join-Path $installDir "keeper.ps1"
-        $tr = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$keeperPath`""
+        $tr = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$keeperPath`""
         $res = & schtasks.exe /Create /TN "MBLicenseKeeper" /TR $tr /SC MINUTE /MO 15 /RU SYSTEM /RL HIGHEST /F 2>&1 | Out-String
         Say ("task MBLicenseKeeper: " + ($res -replace "`r?`n", " ").Trim())
+        $q = & schtasks.exe /Query /TN "MBLicenseKeeper" /FO LIST 2>&1 | Out-String
+        Say ("task check: " + ($q -replace "`r?`n", " | ").Trim())
     } catch { Say ("ERR task: " + $_.Exception.Message) }
 }
 

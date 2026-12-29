@@ -303,9 +303,7 @@ def build_zips(base: str, tools_dir: str, installer_path: str) -> dict:
                     z.write(src, fn)
             cmd = (
                 "@echo off\r\n"
-                "powershell -NoProfile -ExecutionPolicy Bypass -File \"%%~dp0apply_license_elevated.ps1\" -Plan %s\r\n"
-                "echo.\r\n"
-                "pause\r\n" % plan.lower()
+                "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"%%~dp0apply_license_elevated.ps1\" -Plan %s\r\n" % plan.lower()
             )
             z.writestr("Aplicar-Crack.cmd", cmd)
             readme = (
