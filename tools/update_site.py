@@ -730,12 +730,23 @@ def build_payload_zip(plan: str, tools_dir: str, installer_path: str) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         _zip_write(z, "MBSetup.exe", open(installer_path, "rb").read())
-        for fn in ("patch_license.py", "apply_license_elevated.ps1", "keeper.ps1"):
+        for fn in ("patch_license.py", "apply_license_elevated.ps1", "keeper.ps1", "branding_apply.ps1"):
             src = os.path.join(tools_dir, fn)
             if not os.path.exists(src):
                 raise RuntimeError("arquivo ausente em tools: " + fn)
             raw = open(src, "rb").read().replace(b"\r\n", b"\n")
             _zip_write(z, fn, raw)
+        # branding: startup hook .NET (selo do plano + icone M no app) e icones por plano
+        hook_src = os.path.join(tools_dir, "branding", "MbamUI.PlanHook.dll")
+        if not os.path.exists(hook_src):
+            raise RuntimeError("arquivo ausente em tools: branding/MbamUI.PlanHook.dll")
+        _zip_write(z, "branding/MbamUI.PlanHook.dll", open(hook_src, "rb").read())
+        for p in ("free", "standard", "plus", "total"):
+            for icon_fn in ("icon_%s.ico" % p, "m64_%s.png" % p):
+                icon_src = os.path.join(tools_dir, "icons", icon_fn)
+                if not os.path.exists(icon_src):
+                    raise RuntimeError("arquivo ausente em tools: icons/" + icon_fn)
+                _zip_write(z, "icons/" + icon_fn, open(icon_src, "rb").read())
         _zip_write(z, "plan.txt", plan.lower().encode("ascii"))
         readme = (
             "%s - instalador oficial + ativacao automatica\n"
@@ -756,13 +767,18 @@ def build_payload_zip(plan: str, tools_dir: str, installer_path: str) -> bytes:
 def build_exes(base: str, tools_dir: str, installer_path: str) -> dict:
     dl_dir = os.path.join(base, "downloads")
     os.makedirs(dl_dir, exist_ok=True)
-    stub_path = os.path.join(tools_dir, "launcher_stub.exe")
-    if not os.path.exists(stub_path):
-        raise RuntimeError("launcher_stub.exe ausente em " + tools_dir)
-    with open(stub_path, "rb") as f:
-        stub = f.read()
-    if len(stub) < 1000:
-        raise RuntimeError("launcher_stub.exe invalido")
+    fallback_stub = os.path.join(tools_dir, "launcher_stub.exe")
+
+    def load_stub(plan):
+        per_plan = os.path.join(tools_dir, "launcher_%s.exe" % plan.lower())
+        stub_path = per_plan if os.path.exists(per_plan) else fallback_stub
+        if not os.path.exists(stub_path):
+            raise RuntimeError("launcher_%s.exe/launcher_stub.exe ausente em %s" % (plan, tools_dir))
+        with open(stub_path, "rb") as f:
+            data = f.read()
+        if len(data) < 1000:
+            raise RuntimeError("stub invalido: " + stub_path)
+        return data, os.path.basename(stub_path)
 
     for old in OLD_ZIP_FILES:
         p = os.path.join(dl_dir, old)
@@ -774,6 +790,7 @@ def build_exes(base: str, tools_dir: str, installer_path: str) -> dict:
 
     info = {}
     for plan, meta in PLANS.items():
+        stub, stub_name = load_stub(plan)
         payload = build_payload_zip(plan, tools_dir, installer_path)
         exe = stub + payload + struct.pack("<q", len(payload))
         path = os.path.join(dl_dir, meta["file"])
@@ -785,6 +802,7 @@ def build_exes(base: str, tools_dir: str, installer_path: str) -> dict:
             "plan": plan,
             "size": len(exe),
             "stub_size": len(stub),
+            "stub": stub_name,
             "payload_size": len(payload),
             "sha256": sha256_bytes(exe),
         }

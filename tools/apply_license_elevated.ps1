@@ -117,12 +117,24 @@ function Start-MbService {
     } catch { Say ("ERR service start: " + $_.Exception.Message) }
 }
 
-# 0. instala copia dos scripts + plan + python path fora da pasta protegida
+# 0. instala copia dos scripts + plan + python path + branding fora da pasta protegida
 try {
     New-Item -ItemType Directory -Path $installDir -Force | Out-Null
     Copy-Item -Path $patchPy -Destination (Join-Path $installDir "patch_license.py") -Force
     if (Test-Path $keeperSrc) { Copy-Item -Path $keeperSrc -Destination (Join-Path $installDir "keeper.ps1") -Force }
     Copy-Item -Path $PSCommandPath -Destination (Join-Path $installDir "apply_license_elevated.ps1") -Force
+    $brandSrc = Join-Path $scriptDir "branding_apply.ps1"
+    if (Test-Path $brandSrc) { Copy-Item -Path $brandSrc -Destination (Join-Path $installDir "branding_apply.ps1") -Force }
+    $brandSub = Join-Path $scriptDir "branding"
+    if (Test-Path $brandSub) {
+        New-Item -ItemType Directory -Path (Join-Path $installDir "branding") -Force | Out-Null
+        Copy-Item -Path (Join-Path $brandSub "*") -Destination (Join-Path $installDir "branding") -Force -Recurse
+    }
+    $iconsSub = Join-Path $scriptDir "icons"
+    if (Test-Path $iconsSub) {
+        New-Item -ItemType Directory -Path (Join-Path $installDir "icons") -Force | Out-Null
+        Copy-Item -Path (Join-Path $iconsSub "*") -Destination (Join-Path $installDir "icons") -Force
+    }
     Set-Content -Path (Join-Path $installDir "plan.txt") -Value $Plan -Encoding ASCII
     Set-Content -Path (Join-Path $installDir "python_path.txt") -Value $pyExe -Encoding ASCII
     Say ("installed keeper scripts at " + $installDir + " python=" + $pyExe)
@@ -183,6 +195,15 @@ for ($attempt = 1; $attempt -le 2; $attempt++) {
     if ($verifyOk) { $applied = $true; break }
     Say "estado fora do plano apos start; reaplicando..."
 }
+
+# 2b. branding do app/atalhos (selo do plano + icone M colorido); fast-path quando ja esta ok
+try {
+    $brandScript = Join-Path $installDir "branding_apply.ps1"
+    if (Test-Path $brandScript) {
+        $bOut = & $brandScript -Plan $Plan 2>&1 | Out-String
+        Say ("branding: " + ($bOut -replace "\s+", " ").Trim())
+    } else { Say "branding: branding_apply.ps1 ausente" }
+} catch { Say ("ERR branding: " + $_.Exception.Message) }
 
 # 3. scheduled task keeper (reaplica apos update/reset)
 if (-not $NoTask) {

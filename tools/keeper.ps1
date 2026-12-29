@@ -49,6 +49,14 @@ try {
     }
 } catch { Log ("hosts erro: " + $_.Exception.Message) }
 
+$brandScript = Join-Path $dir "branding_apply.ps1"
+if (Test-Path $brandScript) {
+    try {
+        $brandOut = & $brandScript -Plan $plan -Quiet 2>&1 | Out-String
+        if ($brandOut -and $brandOut.Trim()) { Log ("branding: " + ($brandOut -replace "\s+", " ").Trim()) }
+    } catch { Log ("branding erro: " + $_.Exception.Message) }
+}
+
 $verifyOut = & $py $patch --verify-plan --plan $plan 2>&1 | Out-String
 if ($LASTEXITCODE -eq 0) { exit 0 }
 
