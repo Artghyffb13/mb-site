@@ -1,12 +1,14 @@
-# Malwarebytes 5.x license apply (auto-elevates via UAC)
+﻿# Malwarebytes 5.x license apply (auto-elevates via UAC)
 # Planos: standard | plus | total
+# Para o servico protegido: usa o malwarebytes_assistant.exe --StopService (processo assinado
+# pela Malwarebytes, aceito pela autoproteccao) antes de gravar o LicenseConfig.json.
 param(
     [ValidateSet("standard", "plus", "total")]
     [string]$Plan = "total",
     [switch]$NoHosts,
     [switch]$NoTask,
     [switch]$Keeper,
-    [int]$WaitSeconds = 35
+    [int]$WaitSeconds = 20
 )
 $ErrorActionPreference = "Stop"
 
@@ -33,6 +35,7 @@ $cfg = "C:\ProgramData\Malwarebytes\MBAMService\config\LicenseConfig.json"
 $log = "C:\ProgramData\Malwarebytes\MBAMService\LOGS\mbamservice.log"
 $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
 $installDir = "C:\ProgramData\MBKeeper"
+$assistant = "C:\Program Files\Malwarebytes\Anti-Malware\malwarebytes_assistant.exe"
 $report = Join-Path $env:TEMP "mb_license_report.txt"
 $out = New-Object System.Collections.Generic.List[string]
 function Say($s) { $out.Add($s); Write-Host $s }
@@ -40,14 +43,10 @@ function Say($s) { $out.Add($s); Write-Host $s }
 Say ("=== apply_license " + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + " plan=" + $Plan)
 Say ("elevated: " + $isAdmin)
 
-# 0. instala copia protegida dos scripts + plan + python path
-try {
-    New-Item -ItemType Directory -Path $installDir -Force | Out-Null
-    Copy-Item -Path $patchPy -Destination (Join-Path $installDir "patch_license.py") -Force
-    if (Test-Path $keeperSrc) { Copy-Item -Path $keeperSrc -Destination (Join-Path $installDir "keeper.ps1") -Force }
-    Copy-Item -Path $PSCommandPath -Destination (Join-Path $installDir "apply_license_elevated.ps1") -Force
-    Set-Content -Path (Join-Path $installDir "plan.txt") -Value $Plan -Encoding ASCII
+function Resolve-Python {
     $cands = @()
+    $pyFile = Join-Path $installDir "python_path.txt"
+    if (Test-Path $pyFile) { $cands += (Get-Content $pyFile -Raw -ErrorAction SilentlyContinue).Trim() }
     try {
         $p3 = (& py -3 -c "import sys; print(sys.executable)" 2>$null | Select-Object -First 1)
         if ($p3) { $cands += $p3.Trim() }
@@ -57,33 +56,86 @@ try {
     $cands += (Get-ChildItem "$env:LOCALAPPDATA\Python\pythoncore-*\python.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object { $_.FullName })
     $cands += (Get-ChildItem "C:\Users\*\AppData\Local\Python\pythoncore-*\python.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object { $_.FullName })
     $cands += (Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python*\python.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-    $pyExe = $cands | Where-Object { $_ -and ($_ -notmatch "WindowsApps") -and (Test-Path $_) } | Select-Object -First 1
-    if (-not $pyExe) { $pyExe = $cands | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1 }
-    if ($pyExe) {
-        Set-Content -Path (Join-Path $installDir "python_path.txt") -Value $pyExe -Encoding ASCII
+    $cands += (Get-ChildItem "C:\Program Files\Python*\python.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $valid = $cands | Where-Object { $_ -and ($_ -notmatch "WindowsApps") -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $valid) { $valid = $cands | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1 }
+    if (-not $valid) { $valid = "python" }
+    return $valid
+}
+
+$pyExe = Resolve-Python
+
+function Stop-MbService {
+    $svc = Get-Service MBAMService -ErrorAction SilentlyContinue
+    if (-not $svc) { Say "MBAMService nao instalado"; return $false }
+    if ($svc.Status -eq "Stopped") { Say "MBAMService ja parado"; return $true }
+    if (Test-Path $assistant) {
+        Say "parando MBAMService via malwarebytes_assistant --StopService..."
+        try {
+            $aOut = & $assistant --StopService 2>&1 | Out-String
+            Say ("assistant exit=" + $LASTEXITCODE + " " + ($aOut -replace "\s+", " ").Trim())
+        } catch { Say ("ERR assistant: " + $_.Exception.Message) }
+    } else { Say "assistant nao encontrado; tentando Stop-Service" }
+    for ($i = 0; $i -lt 180; $i++) {
+        Start-Sleep -Milliseconds 500
+        if ((Get-Service MBAMService).Status -eq "Stopped") { break }
     }
-    Say ("installed keeper scripts at " + $installDir)
+    if ((Get-Service MBAMService).Status -ne "Stopped") {
+        try {
+            Stop-Service MBAMService -Force -ErrorAction Stop
+            (Get-Service MBAMService).WaitForStatus("Stopped", [TimeSpan]::FromSeconds(20))
+        } catch { Say ("ERR stop fallback: " + $_.Exception.Message) }
+    }
+    $st = (Get-Service MBAMService).Status
+    Say ("MBAMService: " + $st)
+    return ($st -eq "Stopped")
+}
+
+function Wait-ConfigWritable([int]$sec = 15) {
+    $deadline = (Get-Date).AddSeconds($sec)
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $fs = [IO.File]::Open($cfg, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite)
+            $fs.Close(); $fs.Dispose()
+            return $true
+        } catch { Start-Sleep -Milliseconds 400 }
+    }
+    return $false
+}
+
+function Start-MbService {
+    try {
+        for ($i = 0; $i -lt 60; $i++) {
+            $cur = (Get-Service MBAMService).Status
+            if ($cur -eq "Running" -or $cur -eq "Stopped") { break }
+            Start-Sleep -Milliseconds 500
+        }
+        Say "iniciando MBAMService..."
+        Start-Service MBAMService -ErrorAction Stop
+        (Get-Service MBAMService).WaitForStatus("Running", [TimeSpan]::FromSeconds(30))
+        Say ("MBAMService: " + (Get-Service MBAMService).Status)
+    } catch { Say ("ERR service start: " + $_.Exception.Message) }
+}
+
+# 0. instala copia dos scripts + plan + python path fora da pasta protegida
+try {
+    New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+    Copy-Item -Path $patchPy -Destination (Join-Path $installDir "patch_license.py") -Force
+    if (Test-Path $keeperSrc) { Copy-Item -Path $keeperSrc -Destination (Join-Path $installDir "keeper.ps1") -Force }
+    Copy-Item -Path $PSCommandPath -Destination (Join-Path $installDir "apply_license_elevated.ps1") -Force
+    Set-Content -Path (Join-Path $installDir "plan.txt") -Value $Plan -Encoding ASCII
+    Set-Content -Path (Join-Path $installDir "python_path.txt") -Value $pyExe -Encoding ASCII
+    Say ("installed keeper scripts at " + $installDir + " python=" + $pyExe)
 } catch { Say ("ERR install keeper: " + $_.Exception.Message) }
 
 # 0b. modo keeper: se estado ja bate com o plano, sai sem mexer em nada
 if ($Keeper) {
-    $verify = & python $patchPy --verify-plan --plan $Plan 2>&1 | Out-String
+    $verify = & $pyExe $patchPy --verify-plan --plan $Plan 2>&1 | Out-String
     Say ("keeper verify: " + ($verify -replace "\s+", " ").Trim())
     if ($LASTEXITCODE -eq 0) { exit 0 }
 }
 
-# 1. stop service
-try {
-    $svc = Get-Service MBAMService -ErrorAction Stop
-    if ($svc.Status -ne "Stopped") {
-        Say "parando MBAMService..."
-        Stop-Service MBAMService -Force -ErrorAction Stop
-        $svc.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(30))
-    }
-    Say ("MBAMService: " + (Get-Service MBAMService).Status)
-} catch { Say ("ERR service stop: " + $_.Exception.Message) }
-
-# 2. hosts blackhole for license backends (keeps update domains untouched)
+# 1. hosts blackhole for license backends (keeps update domains untouched)
 if (-not $NoHosts) {
     $hostList = @(
         "keystone.mwbsys.com",
@@ -107,36 +159,42 @@ if (-not $NoHosts) {
     } catch { Say ("ERR hosts: " + $_.Exception.Message) }
 }
 
-# 3. patch config
-Say ("--- patch_license.py --write --plan " + $Plan)
-$pyOut = & python $patchPy --write --plan $Plan 2>&1 | Out-String
-Say $pyOut.Trim()
+# 2. ciclo parar -> gravar -> iniciar -> verificar (2 tentativas)
+$applied = $false
+for ($attempt = 1; $attempt -le 2; $attempt++) {
+    Say ("--- tentativa " + $attempt)
+    $stopped = Stop-MbService
+    if (-not $stopped) { Say "aviso: servico nao parou; tentando gravar mesmo assim" }
+    $w = Wait-ConfigWritable 15
+    Say ("config gravavel: " + $w)
+    Say ("--- patch_license.py --write --plan " + $Plan)
+    $pyOut = & $pyExe $patchPy --write --plan $Plan 2>&1 | Out-String
+    Say $pyOut.Trim()
+    $patchOk = ($LASTEXITCODE -eq 0)
+    Say ("patch exit=" + $LASTEXITCODE + " ok=" + $patchOk)
+    Start-MbService
+    if ($WaitSeconds -gt 0) {
+        Say ("aguardando " + $WaitSeconds + "s...")
+        Start-Sleep -Seconds $WaitSeconds
+    }
+    $ver = & $pyExe $patchPy --verify-plan --plan $Plan 2>&1 | Out-String
+    $verifyOk = ($LASTEXITCODE -eq 0)
+    Say ("verify tentativa " + $attempt + ": " + ($ver -replace "\s+", " ").Trim())
+    if ($verifyOk) { $applied = $true; break }
+    Say "estado fora do plano apos start; reaplicando..."
+}
 
-# 4. start service
-try {
-    Say "iniciando MBAMService..."
-    Start-Service MBAMService -ErrorAction Stop
-    (Get-Service MBAMService).WaitForStatus("Running", [TimeSpan]::FromSeconds(30))
-    Say ("MBAMService: " + (Get-Service MBAMService).Status)
-} catch { Say ("ERR service start: " + $_.Exception.Message) }
-
-# 4b. scheduled task keeper (re-aplica apos update/reset)
+# 3. scheduled task keeper (reaplica apos update/reset)
 if (-not $NoTask) {
     try {
         $keeperPath = Join-Path $installDir "keeper.ps1"
         $tr = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$keeperPath`""
         $res = & schtasks.exe /Create /TN "MBLicenseKeeper" /TR $tr /SC MINUTE /MO 15 /RU SYSTEM /RL HIGHEST /F 2>&1 | Out-String
         Say ("task MBLicenseKeeper: " + ($res -replace "`r?`n", " ").Trim())
-        $q = & schtasks.exe /Query /TN "MBLicenseKeeper" /FO LIST 2>&1 | Out-String
-        Say ("task check: " + ($q -replace "`r?`n", " | ").Trim())
     } catch { Say ("ERR task: " + $_.Exception.Message) }
 }
 
-# 5. wait for startup Check attempt to fail and settle
-Say ("aguardando " + $WaitSeconds + "s...")
-Start-Sleep -Seconds $WaitSeconds
-
-# 6. inspect config after settle
+# 4. inspeciona config final
 try {
     $raw = [IO.File]::ReadAllBytes($cfg)
     $txt = [Text.Encoding]::UTF8.GetString($raw)
@@ -147,16 +205,12 @@ try {
     $pv = $body.privacyModule | ConvertFrom-Json
     Say ("  premium=" + $pm.licenseState + " privacy=" + $pv.licenseState + " idtpStatus=" + $body.idtpStatus + " plan=" + $Plan)
     $hdr = $txt.Substring(0, $nl).Trim()
-    Say ("  digest header now: " + $hdr.Substring(0, 16) + "...")
+    Say ("  digest header: " + $hdr.Substring(0, 16) + "...")
 } catch { Say ("ERR reading config after: " + $_.Exception.Message) }
 
-# 7. log lines since start
-try {
-    $lines = Get-Content $log -Tail 400 -ErrorAction Stop
-    $hit = $lines | Where-Object { $_ -match "LicenseController|BackendAPIs|Keystone|licens|Check|Digest|config" }
-    Say "--- log tail (filtered)"
-    $hit | Select-Object -Last 40 | ForEach-Object { Say $_ }
-} catch { Say ("ERR log: " + $_.Exception.Message) }
-
+Say ("RESULT plan=" + $Plan + " applied=" + $applied)
 $out -join "`r`n" | Set-Content -Path $report -Encoding UTF8
 Say ("report: " + $report)
+if (-not $applied) { exit 1 }
+exit 0
+
