@@ -17,10 +17,12 @@ if (-not (Test-Path $cfg)) { Log "config nao existe, aguardando"; exit 0 }
 
 $py = "python"
 $pyFile = Join-Path $dir "python_path.txt"
-if (Test-Path $pyFile) {
-    $cand = (Get-Content $pyFile -Raw -ErrorAction SilentlyContinue).Trim()
-    if ($cand -and (Test-Path $cand)) { $py = $cand }
-}
+$cands = @()
+if (Test-Path $pyFile) { $cands += (Get-Content $pyFile -Raw -ErrorAction SilentlyContinue).Trim() }
+$cands += (Get-ChildItem "C:\Users\*\AppData\Local\Python\pythoncore-*\python.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object { $_.FullName })
+$cands += (Get-ChildItem "C:\Program Files\Python*\python.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+$valid = $cands | Where-Object { $_ -and ($_ -notmatch "WindowsApps") -and (Test-Path $_) } | Select-Object -First 1
+if ($valid) { $py = $valid }
 $patch = Join-Path $dir "patch_license.py"
 
 $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"

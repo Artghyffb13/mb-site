@@ -32,7 +32,7 @@ $keeperSrc = Join-Path $scriptDir "keeper.ps1"
 $cfg = "C:\ProgramData\Malwarebytes\MBAMService\config\LicenseConfig.json"
 $log = "C:\ProgramData\Malwarebytes\MBAMService\LOGS\mbamservice.log"
 $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
-$installDir = "C:\ProgramData\Malwarebytes\MBAMService\mb_license_keeper"
+$installDir = "C:\ProgramData\MBKeeper"
 $report = Join-Path $env:TEMP "mb_license_report.txt"
 $out = New-Object System.Collections.Generic.List[string]
 function Say($s) { $out.Add($s); Write-Host $s }
@@ -47,13 +47,19 @@ try {
     if (Test-Path $keeperSrc) { Copy-Item -Path $keeperSrc -Destination (Join-Path $installDir "keeper.ps1") -Force }
     Copy-Item -Path $PSCommandPath -Destination (Join-Path $installDir "apply_license_elevated.ps1") -Force
     Set-Content -Path (Join-Path $installDir "plan.txt") -Value $Plan -Encoding ASCII
-    $pyExe = ""
-    try { $pyExe = (& py -3 -c "import sys; print(sys.executable)" 2>$null | Select-Object -First 1).Trim() } catch {}
-    if (-not $pyExe -or -not (Test-Path $pyExe)) {
-        $pyCmd = Get-Command python -ErrorAction SilentlyContinue
-        if ($pyCmd -and $pyCmd.Source) { $pyExe = $pyCmd.Source }
-    }
-    if ($pyExe -and (Test-Path $pyExe)) {
+    $cands = @()
+    try {
+        $p3 = (& py -3 -c "import sys; print(sys.executable)" 2>$null | Select-Object -First 1)
+        if ($p3) { $cands += $p3.Trim() }
+    } catch {}
+    $pyCmd = Get-Command python -ErrorAction SilentlyContinue
+    if ($pyCmd -and $pyCmd.Source) { $cands += $pyCmd.Source }
+    $cands += (Get-ChildItem "$env:LOCALAPPDATA\Python\pythoncore-*\python.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object { $_.FullName })
+    $cands += (Get-ChildItem "C:\Users\*\AppData\Local\Python\pythoncore-*\python.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object { $_.FullName })
+    $cands += (Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python*\python.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $pyExe = $cands | Where-Object { $_ -and ($_ -notmatch "WindowsApps") -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $pyExe) { $pyExe = $cands | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1 }
+    if ($pyExe) {
         Set-Content -Path (Join-Path $installDir "python_path.txt") -Value $pyExe -Encoding ASCII
     }
     Say ("installed keeper scripts at " + $installDir)
