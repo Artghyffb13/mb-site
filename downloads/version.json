@@ -1,0 +1,26 @@
+{
+ "updated_at": "2026-12-29T14:45:36Z",
+ "installer": {
+  "file": "MBSetup.exe",
+  "size": 2588568,
+  "sha256": "fac81ed928b9c2afad4f0fc86165159142f98ee70e0e7f588a7a9b2d5462952f",
+  "changed": false
+ },
+ "zips": {
+  "Malwarebytes-Standard.zip": {
+   "plan": "Standard",
+   "size": 1472417,
+   "sha256": "2ef32c0b896545ca609c48db6a12b50f04a610f0f93ac1dbfcc0275e6d58f04e"
+  },
+  "Malwarebytes-Plus.zip": {
+   "plan": "Plus",
+   "size": 1472398,
+   "sha256": "3e2a254cd9768fef576864577f44d503db4ab1d6338d6062c2b4cad7a67c1819"
+  },
+  "Malwarebytes-Total.zip": {
+   "plan": "Total",
+   "size": 1472407,
+   "sha256": "c8b682f9ea481ca35d7fcb177d470c081a41d0396d576a0327c54673e93aac89"
+  }
+ }
+}
