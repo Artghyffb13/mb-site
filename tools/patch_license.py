@@ -172,7 +172,8 @@ def build_licensed(d: dict, plan: str) -> dict:
         d["privacyModule"] = json.dumps(dict(PRIVACY_FREE), ensure_ascii=False, separators=(",", ":"))
 
     if spec["identity"]:
-        d["idtpStatus"] = "active"
+        d["idtpStatus"] = "activated"
+        d["pdrStatus"] = "activated"
         d["idtpPlan"] = "total"
         d["idtpOwnership"] = "primary"
         d["idtpEnrolledAt"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -180,6 +181,7 @@ def build_licensed(d: dict, plan: str) -> dict:
         d["idtpSubscriptionId"] = "total-identity-protection"
     else:
         d["idtpStatus"] = ""
+        d["pdrStatus"] = ""
         d["idtpPlan"] = ""
         d["idtpOwnership"] = ""
         d["idtpEnrolledAt"] = ""
@@ -201,8 +203,18 @@ def state_matches_plan(d: dict, plan: str) -> bool:
         return False
     if (priv.get("licenseState") == "licensed") != spec["privacy"]:
         return False
-    if spec["identity"] and not d.get("idtpStatus"):
-        return False
+    idtp = str(d.get("idtpStatus", "")).strip().lower()
+    pdr = str(d.get("pdrStatus", "")).strip().lower()
+    if spec["identity"]:
+        if idtp not in ("activated", "enrolled"):
+            return False
+        if pdr != "activated":
+            return False
+    else:
+        if idtp in ("activated", "enrolled"):
+            return False
+        if pdr == "activated":
+            return False
     return True
 
 
@@ -254,7 +266,7 @@ def main():
     for mk in ("premiumModule", "privacyModule"):
         mm = json.loads(patched[mk])
         print(f"  {mk}: state={mm.get('licenseState')} end={mm.get('entitlementEndDate')} name={mm.get('moduleName')}")
-    print(f"  idtpStatus: {patched.get('idtpStatus')!r} idtpPlan: {patched.get('idtpPlan')!r}")
+    print(f"  idtpStatus: {patched.get('idtpStatus')!r} pdrStatus: {patched.get('pdrStatus')!r} idtpPlan: {patched.get('idtpPlan')!r}")
 
     if args.dry_run:
         return 0

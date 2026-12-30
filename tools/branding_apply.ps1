@@ -23,7 +23,7 @@ if (-not $isAdmin) {
     try {
         Start-Process -FilePath "powershell.exe" -Verb RunAs -WindowStyle Hidden -ArgumentList $argList | Out-Null
     } catch {
-        Write-Host ("UAC negado: " + $_.Exception.Message)
+        Write-Output ("UAC negado: " + $_.Exception.Message)
         exit 1
     }
     exit 0
@@ -44,7 +44,7 @@ $hookPath = Join-Path $brandDir "MbamUI.PlanHook.dll"
 function Log($s) {
     $line = "[" + (Get-Date -Format "yyyy-MM-dd HH:mm:ss") + "] " + $s
     try { $line | Add-Content -Path $log -Encoding UTF8 } catch { }
-    Write-Host $line
+    Write-Output $line
 }
 function Sha256($p) {
     try { return (Get-FileHash -Path $p -Algorithm SHA256).Hash } catch { return "" }

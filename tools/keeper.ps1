@@ -31,12 +31,28 @@ try {
     $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
     $hostList = @(
         "keystone.mwbsys.com",
-        "vos.mwbsys.com",
         "holocron.mwbsys.com",
         "my-device.malwarebytes.com",
         "myaccount-device-stg.malwarebytes.com"
     )
     $cur = Get-Content $hosts -ErrorAction SilentlyContinue
+    $unblock = @("vos.mwbsys.com")
+    $filtered = @($cur | Where-Object {
+        $line = $_
+        -not ($unblock | Where-Object { $line -match ("^\s*127\.0\.0\.1\s+" + [regex]::Escape($_) + "\s*$") })
+    })
+    if ($filtered.Count -ne $cur.Count) {
+        $hw = $false
+        for ($hi = 0; $hi -lt 8 -and -not $hw; $hi++) {
+            try { [System.IO.File]::WriteAllLines($hosts, [string[]]$filtered, [System.Text.Encoding]::ASCII); $hw = $true }
+            catch { Start-Sleep -Milliseconds 400 }
+        }
+        if ($hw) {
+            ipconfig /flushdns | Out-Null
+            Log ("hosts: removidos " + ($cur.Count - $filtered.Count) + " bloqueios de vos/holocron")
+            $cur = $filtered
+        } else { Log "hosts: nao foi possivel regravar (em uso)" }
+    }
     $toAdd = @()
     foreach ($h in $hostList) {
         $present = $cur | Where-Object { $_ -match ("(^|\s)" + [regex]::Escape($h) + "(\s|$)") }
